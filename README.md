@@ -1,74 +1,49 @@
-## 📖 Introduction
-EmuZ80 de omargabagu is a simple **Zilog Z80 emulator** written in C. It simulates the execution of Z80 machine code, allowing you to load and run programs in **.hex format**. The emulator provides a basic interface to inspect **registers, memory, and execution flow**.
+# EmuZ80
 
-## ⚡ Features
-- **Load programs in .hex format** and execute them in a simulated memory environment.
-- **Emulate Z80 instructions** step by step, with full control over execution.
-- **Display registers and memory states** in real-time.
-- **Edit memory manually** for debugging and testing purposes.
-- **Support many of the main Zilog Z80 instructions**.
-- **Basic user interface** for navigation and program control.
+Emulador del Zilog Z80 escrito en C. Desde la consola puedes ejecutar un programa instrucción por instrucción y ver cómo cambian los registros, las banderas y la memoria.
 
-## 🛠️ Installation
-To compile the emulator, use `gcc` or any compatible C compiler:
+## Compilar
 
-```sh
-gcc Z80.c -o Z80
+Desde la raíz del repositorio, con GCC instalado:
+
+```powershell
+gcc -std=c99 Z80.c -o Z80.exe
+.\Z80.exe
 ```
 
-Run the emulator:
+En Linux:
 
 ```sh
+gcc -std=c99 Z80.c -o Z80
 ./Z80
 ```
 
-## 📌 Usage
-The emulator allows you to load programs, execute instructions step by step, and inspect the memory and registers during execution. You can also manually edit memory and navigate through loaded data.
+## Probar con Fibonacci
 
-### 🏁 Main Menu
-When you run the program, you will see the following options:
+1. Elige **1) Cargar programa**, escribe `FIBO.hex` y usa `0` como dirección de carga.
+2. Elige **2) Correr programa** y pulsa **Enter** para avanzar una instrucción.
+3. Después de cada paso puedes consultar el contador de programa (`PC`), la última instrucción y los registros. El programa escribe la sucesión en memoria a partir de `0x0090` y termina con `HALT`. Pulsa **x** si quieres volver antes al menú.
 
-1️⃣ **Load Program**
-   - Enter the name of the `.hex` file to load.
-   - Specify the memory address where the program will be loaded.
+El cargador copia los bytes de datos del archivo HEX a partir de la dirección indicada. Para los ejemplos del repositorio, usa la dirección `0` para que coincida con el `PC` inicial.
 
-2️⃣ **Run Program**
-   - Starts executing the loaded program in memory.
-   - Displays the status of registers and memory.
-   - Allows step-by-step execution or manual stopping.
-   - Execution stops when a `HALT` instruction is encountered or an error occurs.
+En **3) Editar memoria**, usa `a` y `d` para mover el cursor, `w` para saltar a una dirección, `s` para modificar un byte y `x` para salir.
 
-3️⃣ **Edit Memory**
-   - View and modify memory values manually.
-   - Controls:
-     - `a`: Move cursor left  
-     - `d`: Move cursor right  
-     - `w`: Move cursor to a specific address  
-     - `s`: Edit the value at the current address  
-     - `x`: Exit memory editing
+## Instrucciones del procesador
 
-4️⃣ **Show Credits**
-   - Displays information about the contributors and developers of the emulator.
+Esta versión añade 40 opcodes sin prefijo. Las cuatro operaciones con operandos admiten `B`, `C`, `D`, `E`, `H`, `L`, `(HL)`, `A` y un byte inmediato.
 
-5️⃣ **Exit**
-   - Closes the emulator.
+| Instrucción | Opcodes | Estados T |
+| --- | --- | --- |
+| `ADC A,operando` | `88`–`8F`, `CE` | 4 con registro, 7 con memoria o inmediato |
+| `SBC A,operando` | `98`–`9F`, `DE` | 4 con registro, 7 con memoria o inmediato |
+| `AND operando` | `A0`–`A7`, `E6` | 4 con registro, 7 con memoria o inmediato |
+| `XOR operando` | `A8`–`AF`, `EE` | 4 con registro, 7 con memoria o inmediato |
+| `RLCA`, `RRCA`, `RLA`, `RRA` | `07`, `0F`, `17`, `1F` | 4 |
 
-### 🖥️ Execution Interface
-During program execution, the interface displays:
+La cobertura del Z80 sigue siendo parcial. Quedan pendientes las interrupciones, la E/S y otras instrucciones. El menú avanza por instrucción y los estados T de la tabla son los que devuelve el decodificador.
 
-- **Processor Registers** (A, B, C, D, E, H, L, I, R, SP, PC, IX, IY, F).
-- **Z80 Flags** (Z, S, H, N, P/V, NC).
-- **Last executed instruction**.
-- **Memory in hexadecimal format**, highlighting the value at `PC`.
+## Referencias
 
-📌 **Execution Controls:**
-- `Enter`: Execute the next cycle.
-- `x`: Exit execution and return to the menu.
-
-## 🏗️ Future Improvements
-- Implement more Z80 instructions.
-- Add support for interrupts.
-
-## 📜
-User manual: https://docs.google.com/document/d/14_mNV07MLMQKWAN7Nvndz8rO4_aEsMrJc-zqRen7XVg/edit
-Maual de zilog: https://www.zilog.com/docs/z80/um0080.pdf
+- [Manual de uso de EmuZ80](https://docs.google.com/document/d/14_mNV07MLMQKWAN7Nvndz8rO4_aEsMrJc-zqRen7XVg/edit)
+- [Manual del Z80 de Zilog](https://ftpmirror.your.org/pub/misc/bitsavers/components/zilog/z80/UM008003-1202_Z80_CPU_Users_Manual_2002.pdf)
+- [Licencia del repositorio](LICENSE)

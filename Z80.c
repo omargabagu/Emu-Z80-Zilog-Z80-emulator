@@ -4,11 +4,10 @@
 #include <string.h>
 #include <stdint.h> //Para tipos como unit8_t
 #define LINUXX 0
-#ifdef	_linux_
-#define LINUXX 1
+#ifdef _WIN32
+#define LIMPIAR "cls"
+#else
 #define LIMPIAR "clear"
-#elif	_WIN32 || _WIN64
-#define	LIMPIAR "cls"
 #endif
 
 // Variables globales 
@@ -128,15 +127,6 @@ uint8_t fetch(){
 	PC++;
 	return data;
 }
-void setAddFlags(uint8_t res){
-	if(res<0){S=1;}else {S=0;}
-	if(res==0){Z=1;}else {Z=0;}
-	//Hf PENDIENTE
-	//PV PENDIENTE
-	//C PENDIENTE
-	N=false;
-	
-}
 void setIncFlags(uint8_t res){
 	if(res<0){S=1;}else {S=0;}
 	if(res==0){Z=1;}else {Z=0;}
@@ -163,9 +153,82 @@ void setIRFlags(uint8_t res){
 	//If an interrupt occurs during execution of this instruction, the parity flag contains a 0.
 	
 }
+static void packFlags(uint8_t result)
+{
+	F = (S << 7) | (Z << 6) | (result & 0x28) | (Hf << 4)
+	    | (PV << 2) | (N << 1) | NCf;
+}
+
+typedef enum { ADD, ADC, SUB, SBC, AND, XOR } AluOperation;
+
+static void applyAlu(AluOperation operation, uint8_t value)
+{
+	const uint8_t previous = A;
+	const int carry = (operation == ADC || operation == SBC) && NCf;
+	N = operation == SUB || operation == SBC;
+	if (operation == AND || operation == XOR) {
+		A = operation == AND ? previous & value : previous ^ value;
+		uint8_t parity = A ^ (A >> 4);
+		parity ^= parity >> 2;
+		parity ^= parity >> 1;
+		PV = (parity & 1) == 0;
+		Hf = operation == AND;
+		NCf = false;
+	} else {
+		const int result = N ? previous - value - carry : previous + value + carry;
+		A = (uint8_t)result;
+		Hf = ((previous ^ value ^ A) & 0x10) != 0;
+		const int signDifference = previous ^ value;
+		PV = (((N ? signDifference : ~signDifference) & (previous ^ A)) & 0x80) != 0;
+		NCf = result < 0 || result > 0xFF;
+	}
+	S = (A & 0x80) != 0;
+	Z = A == 0;
+	packFlags(A);
+}
+
+static unsigned int executeAlu(uint8_t opcode, AluOperation operation)
+{
+	const uint8_t *registers[] = {&B, &C, &D, &E, &H, &L, NULL, &A};
+	const char *operands[] = {"B", "C", "D", "E", "H", "L", "(HL)", "A"};
+	const char *mnemonics[] = {"ADD A,", "ADC A,", "SUB ", "SBC A,", "AND ", "XOR "};
+	const unsigned int source = opcode & 7;
+	const bool immediate = opcode >= 0xC0;
+	uint8_t value;
+	unsigned int ticks;
+
+	if (immediate) {
+		value = fetch();
+		ticks = 7;
+	} else if (source == 6) {
+		value = mem[getFrom2Reg(H, L)];
+		ticks = 7;
+	} else {
+		value = *registers[source];
+		ticks = 4;
+	}
+
+	applyAlu(operation, value);
+	snprintf(inst, sizeof inst, "%s%s", mnemonics[operation],
+	         immediate ? "n" : operands[source]);
+	return ticks;
+}
+
+static unsigned int rotateAccumulator(bool right, bool throughCarry, const char *mnemonic)
+{
+	const bool outgoing = right ? (A & 1) != 0 : (A & 0x80) != 0;
+	const bool incoming = throughCarry ? NCf : outgoing;
+	A = right ? (A >> 1) | (incoming << 7) : (uint8_t)((A << 1) | incoming);
+	NCf = outgoing;
+	Hf = N = false;
+	packFlags(A);
+	strcpy(inst, mnemonic);
+	return 4;
+}
+
 //decodificar y ejecutar, retorna los tick del relog :D 
 unsigned int decodeyexecute(const uint8_t opcode){
-	unsigned int ticks;
+	unsigned int ticks = 0;
 	uint8_t n;
 	uint8_t subopcode;
 	uint16_t nn;
@@ -175,7 +238,7 @@ unsigned int decodeyexecute(const uint8_t opcode){
 		case 	0x00	: //	NOP
 						ticks=4;	strcpy(inst, "NOP");		break;
 		case 	0x76	: //	HALT
-			stop=1;	strcpy(inst, "NOP");			
+			stop=1;	ticks=4;	strcpy(inst, "HALT");
 				break;
 //----------------------------------------------
 //				GRUPO DE CARGA 8 BITS
@@ -377,8 +440,7 @@ unsigned int decodeyexecute(const uint8_t opcode){
 				case	0xF9	: //	LD SP, IX
 					SP=IX;						ticks=20;	strcpy(inst, "LD SP, IX");	break;
 				case	0x86	: //	ADD A, (IX+d)
-					A=A+mem[IX+fetch()];
-					setAddFlags(A);				ticks=19;	strcpy(inst, "ADD A, (IX+d)");	break;
+					applyAlu(ADD, mem[(uint16_t)(IX + (int8_t)fetch())]);				ticks=19;	strcpy(inst, "ADD A, (IX+d)");	break;
 				default:
 					printf("Instruction with %2x %2x opcode not suported\n",opcode,subopcode);
 					stop=2;
@@ -443,8 +505,7 @@ unsigned int decodeyexecute(const uint8_t opcode){
 					SP=IY;						ticks=20;	strcpy(inst, "LD SP, IY");	break;
 //-------------------------SGRUPO ARITMETICO 8 BITS -------------------
 				case	0x86	: //	ADD A, (IY+d)
-					A=A+mem[IY+fetch()];
-					setAddFlags(A);				ticks=19;	strcpy(inst, "ADD A, (IY+d)");	break;
+					applyAlu(ADD, mem[(uint16_t)(IY + (int8_t)fetch())]);				ticks=19;	strcpy(inst, "ADD A, (IY+d)");	break;
 				default:
 					printf("Instruction with %2x %2x opcode not suported\n",opcode,subopcode);
 					stop=2;
@@ -597,97 +658,39 @@ unsigned int decodeyexecute(const uint8_t opcode){
 //----------------------------------------------
 //				GRUPO ARITMETICO 8 BITS
 //----------------------------------------------
-		case 	0x80	: //ADD A,B  
-			A=A+B;				
-			setAddFlags(A);				
-			ticks=4;	strcpy(inst, "ADD A,B");	break;	   	
-		case 	0x81	://ADD A,C 
-			A=A+C;				
-			setAddFlags(A);				
-			ticks=4;	strcpy(inst, "ADD A,C");	break;    	
-		case 	0x82	://ADD A,D
-			A=A+D;
-			setAddFlags(A);				
-			ticks=4;	strcpy(inst, "ADD A,D");	break;      	
-		case 	0x83	://ADD A,E
-			A=A+E;
-			setAddFlags(A);				
-			ticks=4;	strcpy(inst, "ADD A,E");	break;    	
-		case 	0x84	://ADD A,H
-			A=A+H;
-			setAddFlags(A);				
-			ticks=4;	strcpy(inst, "ADD A,H");	break;     	
-		case 	0x85	://ADD A,L    
-			A=A+L;
-			setAddFlags(A);				
-			ticks=4;	strcpy(inst, "ADD A,L");	break; 
-		case 	0x86	://ADD A,(HL)
-			A=A+mem[getFrom2Reg(H,L)];
-			setAddFlags(A);
-			ticks=7;				strcpy(inst, "ADD A,(HL)");	break;   	
-		case 	0x87	://ADD A,A 
-			A=A+A;
-			setAddFlags(A);				
-			ticks=4;	strcpy(inst, "ADD A,A ");	break;  
-		case	0xC6	://ADD A,n
-			n=fetch();
-			A=A+n;
-			setAddFlags(A);				
-			ticks=7;	strcpy(inst, "ADD A,n");	break; 
-			
-		/*case 	0x88	://ADC A,B 
-							strcpy(inst, "ADC A,B");	break;     	
-		case 	0x89	://ADC A,C 
-							strcpy(inst, "ADC A,C");	break;     	
-		case 	0x8A	://ADC A,D 
-							strcpy(inst, "ADC A,D");	break;     	
-		case 	0x8B	://ADC A,E 
-							strcpy(inst, "ADC A,E");	break;     	
-		case 	0x8C	://ADC A,H 
-							strcpy(inst, "ADC A,H");	break;     	
-		case 	0x8D	://ADC A,L 
-							strcpy(inst, "ADC A,L");	break;     	
-		case 	0x8E	://ADC A,(HL)  	
-							strcpy(inst, "ADC A,(HL)");	break; 
-		case 	0x8F	://ADC A,A 
-							strcpy(inst, "ADC A,A");	break;   */
-							  	
-		case 	0x90	://SUB B   
-			A=A-B;
-			setAddFlags(A);				
-			ticks=4;	strcpy(inst, "SUB B ");	break;      	
-		case 	0x91	://SUB C   
-			A=A-C;
-			setAddFlags(A);				
-			ticks=4;	strcpy(inst, "SUB C");	break;      	
-		case 	0x92	://SUB D   
-			A=A-D;
-			setAddFlags(A);				
-			ticks=4;	strcpy(inst, "SUB D");	break;      	
-		case 	0x93	://SUB E   
-			A=A-H;
-			setAddFlags(A);				
-			ticks=4;	strcpy(inst, "SUB E");	break;      	
-		case 	0x94	://SUB H     
-			A=A-H;
-			setAddFlags(A);				
-			ticks=4;	strcpy(inst, "SUB H");	break;    	
-		case 	0x95	://SUB L   
-			A=A-L;
-			setAddFlags(A);				
-			ticks=4;	strcpy(inst, "SUB L");	break;      	
-		case 	0x96	://SUB (HL)
-			A=A-mem[getFrom2Reg(H,L)];
-			setAddFlags(A);
-			ticks=7;		strcpy(inst, "SUB (HL)");	break;     	
-		case 	0x97	://SUB A   
-			A=A-A;
-			setAddFlags(A);				
-			ticks=4;	strcpy(inst, "SUB A");	break;
-		case	0xD6	: //SUB n 
-			A=A-fetch();
-			setAddFlags(A);
-			ticks=7;		strcpy(inst, "SUB n");	break;   
+		case 0x80: case 0x81: case 0x82: case 0x83:
+		case 0x84: case 0x85: case 0x86: case 0x87:
+		case 0xC6:
+			return executeAlu(opcode, ADD);
+		case 0x88: case 0x89: case 0x8A: case 0x8B:
+		case 0x8C: case 0x8D: case 0x8E: case 0x8F:
+		case 0xCE:
+			return executeAlu(opcode, ADC);
+		case 0x90: case 0x91: case 0x92: case 0x93:
+		case 0x94: case 0x95: case 0x96: case 0x97:
+		case 0xD6:
+			return executeAlu(opcode, SUB);
+		case 0x98: case 0x99: case 0x9A: case 0x9B:
+		case 0x9C: case 0x9D: case 0x9E: case 0x9F:
+		case 0xDE:
+			return executeAlu(opcode, SBC);
+		case 0xA0: case 0xA1: case 0xA2: case 0xA3:
+		case 0xA4: case 0xA5: case 0xA6: case 0xA7:
+		case 0xE6:
+			return executeAlu(opcode, AND);
+		case 0xA8: case 0xA9: case 0xAA: case 0xAB:
+		case 0xAC: case 0xAD: case 0xAE: case 0xAF:
+		case 0xEE:
+			return executeAlu(opcode, XOR);
+		case 0x07:
+			return rotateAccumulator(false, false, "RLCA");
+		case 0x0F:
+			return rotateAccumulator(true, false, "RRCA");
+		case 0x17:
+			return rotateAccumulator(false, true, "RLA");
+		case 0x1F:
+			return rotateAccumulator(true, true, "RRA");
+
 		case	0x3C	: //INC A
 			A++;
 			setIncFlags(A);
@@ -1071,7 +1074,7 @@ int cargarPrograma()
 	uint16_t dirLoad;
 
 	printf("Nombre del programa: ");
-	scanf("%s", fileName);
+	scanf("%9s", fileName);
 	printf("Ingrese la dirección de carga: ");
 	if (scanf("%hu", &dirLoad) != 1)
 	{
@@ -1088,7 +1091,8 @@ int cargarPrograma()
 		while ( (buff = getchar()) != '\n' && buff != EOF );
 		printf("\nFILE NOT FOUND!!!\nPresione Enter");
 		getchar();
-	}	
+	}
+	return 0;
 }
 int run(){
 	
@@ -1115,14 +1119,14 @@ int run(){
 	printf("HP first (H): ");printBB(getFirst(getFrom2Reg(H,L)));
 	*/
 	//RUN (ciclo de ejecución)
-	uint16_t opc;
+	int opc;
+	while ((opc = getchar()) != '\n' && opc != EOF) {}
 	system(LIMPIAR);
 	//loadProgram(0, "FIBO.HEX");
 	printScreen(0,0);
-	for (int i=0;stop==0&&opc!='x';i++){
-		
-		fflush(stdin);
-		opc=getchar();
+	while (stop == 0 && (opc = getchar()) != EOF && opc != 'x') {
+		if (opc != '\n')
+			continue;
 		system(LIMPIAR);
 		uint8_t opcode = fetch();
 		decodeyexecute(opcode);
@@ -1204,18 +1208,18 @@ void editMemory(uint8_t dir){
 		if(opc=='d')cursor++;
 		if(opc=='w'){
 			printf("Ingresar dirección: ");
-			scanf("%ui",&num16);
-			cursor=num16;
+			if (scanf("%hu", &num16) == 1)
+				cursor = num16;
 		}	
 		if(opc=='s'){
 			printf("Ingresar entero: ");
-			scanf("%ui",&num8);
-			mem[cursor]=num8;
+			if (scanf("%hhu", &num8) == 1)
+				mem[cursor] = num8;
 		}
 		system(LIMPIAR);
 	}
 }
-void main(){
+int main(void){
 	
 	int opc=1;
 	do {
@@ -1224,7 +1228,8 @@ void main(){
 		printf("Menú:\nIngresar el caracter para acceder a la opción.\n");
 		printf("1) Cargar programa\n2) Correr programa\n3) Editar memoria\n4) Mostrar creditos\n5) Salir\n");
 		printf("\n> ");
-		scanf("%i",&opc);
+		if (scanf("%i", &opc) != 1)
+			return 0;
 		switch (opc){
 			case 1:
 				cargarPrograma();
@@ -1247,4 +1252,5 @@ void main(){
 				break;
 		}
 	}while ((opc!=5));
+	return 0;
 }
